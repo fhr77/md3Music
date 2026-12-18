@@ -211,16 +211,21 @@ class KugouApiServer {
     throw StateError('MethodChannel start failed');
   }
 
-  /// 返回当前平台的原生库文件名（桌面与 Android 命名不同）。
+  /// 返回动态库名称；iOS 版本由 CocoaPods 静态链接进 Runner 可执行文件。
   static String _libraryName() {
     if (Platform.isWindows) return 'kugou_server.dll';
-    if (Platform.isLinux) return 'libkugou_server.so';
+    if (Platform.isLinux || Platform.isAndroid) return 'libkugou_server.so';
     if (Platform.isMacOS) return 'libkugou_server.dylib';
-    return 'libkugou_server.so'; // Android
+    if (Platform.isIOS) return '静态链接的 kugou_server';
+    throw UnsupportedError('Unsupported native server platform');
   }
 
   static DynamicLibrary _loadLib() {
-    _lib ??= DynamicLibrary.open(_libraryName());
+    // iOS 不允许像 Android/桌面那样 dlopen 任意应用旁的动态库；Rust 静态库
+    // 由 iOS FFI 插件强制链接，符号通过当前进程解析。
+    _lib ??= Platform.isIOS
+        ? DynamicLibrary.process()
+        : DynamicLibrary.open(_libraryName());
     return _lib!;
   }
 

@@ -12,6 +12,10 @@ dependencies:
   flutter_localizations:
     sdk: flutter
 
+  # iOS-only CocoaPods bridge: statically links the bundled Rust API server.
+  kugou_server_ios:
+    path: third_party/kugou_server_ios
+
   cupertino_icons: ^1.0.8
   # just_audio 0.10.6 本地 fork：注入可拦截 AudioSink 的 RenderersFactory（USB 独占输出）
   just_audio:

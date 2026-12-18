@@ -1,0 +1,64 @@
+name: iOS build (Sideloadly-ready IPA)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ios-build.yml'
+      - 'third_party/kugou_server_ios/**'
+      - 'kugou_api_server/rust/**'
+      - 'lib/services/kugou_server.dart'
+      - 'pubspec.yaml'
+      - 'scripts/build_ios_rust.sh'
+      - 'scripts/prepare_ios_project.sh'
+      - 'scripts/prepare_ios_project.py'
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.0'
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Generate the Flutter iOS runner and link Rust
+        run: bash scripts/prepare_ios_project.sh
+      - name: Resolve Flutter dependencies
+        run: flutter pub get
+      - name: Compile iOS device app (without signing)
+        run: flutter build ios --release --no-codesign
+      - name: Package Sideloadly-ready IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist/Payload
+          ditto build/ios/iphoneos/Runner.app dist/Payload/Runner.app
+          (cd dist && ditto -c -k --sequesterRsrc --keepParent Payload ../MD3Music-iOS-sideloadly.ipa)
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          ipa = Path("MD3Music-iOS-sideloadly.ipa")
+          with ZipFile(ipa) as zf:
+              names = set(zf.namelist())
+              assert "Payload/Runner.app/Info.plist" in names, "IPA missing app Info.plist"
+              assert any(n.startswith("Payload/Runner.app/Runner") for n in names), "IPA missing app executable"
+          print(f"Verified {ipa} ({ipa.stat().st_size} bytes)")
+          PY
+          ditto -c -k --sequesterRsrc --keepParent build/ios/iphoneos/Runner.app MD3Music-iOS-unsigned.app.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MD3Music-iOS-for-Sideloadly
+          path: |
+            MD3Music-iOS-sideloadly.ipa
+            MD3Music-iOS-unsigned.app.zip
+          if-no-files-found: error
+          retention-days: 14

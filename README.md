@@ -27,6 +27,8 @@
 
 MD3Music 是一款基于酷狗音乐 API 的 Flutter 音乐播放器，内置嵌入式 Rust API 服务器，无需外部服务器即可使用。支持手机/平板、Windows 桌面、车机与 Android TV，提供 MD3 与 Apple Music 风格播放页、逐字歌词和多种音频输出能力。本项目仅供学习，请勿用于商业用途，详情见[免责声明](DISCLAIMER.md)。
 
+> **iOS 移植（实验）**：此分支新增 iOS 构建脚手架与 Rust API 静态链接路径；尚未完成真机验收，Android 专属功能不会自动获得 iOS 实现。构建与当前已知限制见 [IOS_PORT.md](IOS_PORT.md)。
+
 > **版本说明**：V5 之前的所有版本与分支均已废弃并彻底删除，请勿使用过时版本。最新版请前往 [GitHub Releases](https://github.com/zzyoxml/md3Music/releases)。
 >
 > 公开仓库代码由私有开发仓按白名单导出并覆盖同步；直接提交到公开仓的改动可能被下次同步覆盖。

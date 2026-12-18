@@ -1,0 +1,4 @@
+module KugouServerRust {
+  header "kugou_server_ffi.h"
+  export *
+}

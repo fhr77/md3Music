@@ -54,3 +54,7 @@ panic = "abort"
 # LTO 下单编译单元，代码布局更紧（体积微优）。
 codegen-units = 1
 strip = "debuginfo"
+
+[workspace]
+members = ["ios_ffi"]
+resolver = "2"

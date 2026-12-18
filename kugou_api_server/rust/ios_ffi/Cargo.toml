@@ -1,0 +1,11 @@
+[package]
+name = "md3music_ios_ffi"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "md3music_ios_ffi"
+crate-type = ["staticlib"]
+
+[dependencies]
+kugou_server = { path = ".." }
