@@ -8,6 +8,7 @@ on:
       - 'third_party/kugou_server_ios/**'
       - 'kugou_api_server/rust/**'
       - 'lib/services/kugou_server.dart'
+      - 'lib/modules/brush/**'
       - 'pubspec.yaml'
       - 'scripts/build_ios_rust.sh'
       - 'scripts/prepare_ios_project.sh'
