@@ -15,7 +15,11 @@
 ```sh
 bash scripts/prepare_ios_project.sh
 flutter pub get
-flutter build ios --release --no-codesign
+flutter build ios --release --no-codesign --config-only
+(cd ios && pod install)
+xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release \
+  -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/ios/derived \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' DEVELOPMENT_TEAM=''
 ```
 
 GitHub Actions 可在 `Actions → iOS build (Sideloadly-ready IPA)` 手动运行。它会上传 `MD3Music-iOS-sideloadly.ipa`（结构完整但尚未签名）和 `.app` 备份。把 IPA 下载到 Windows 后，用 Sideloadly 选择该文件并以你自己的 Apple ID 签名安装；IPA 本身不是已签名、可直接安装的成品。要生成可直接分发的已签名 IPA，必须另行配置与目标设备匹配的 Apple 签名证书和 provisioning profile，不要把 Apple ID 密码或私钥提交到代码仓库。

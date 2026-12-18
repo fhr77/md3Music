@@ -33,15 +33,31 @@ jobs:
         run: bash scripts/prepare_ios_project.sh
       - name: Resolve Flutter dependencies
         run: flutter pub get
+      - name: Generate Flutter iOS build configuration
+        run: flutter build ios --release --no-codesign --config-only
+      - name: Install iOS CocoaPods
+        run: cd ios && pod install
       - name: Compile iOS device app (without signing)
-        run: flutter build ios --release --no-codesign
+        run: |
+          xcodebuild \
+            -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios/derived \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            DEVELOPMENT_TEAM=''
+          test -d build/ios/derived/Build/Products/Release-iphoneos/Runner.app
       - name: Package Sideloadly-ready IPA
         shell: bash
         run: |
           set -euo pipefail
           rm -rf dist
           mkdir -p dist/Payload
-          ditto build/ios/iphoneos/Runner.app dist/Payload/Runner.app
+          ditto build/ios/derived/Build/Products/Release-iphoneos/Runner.app dist/Payload/Runner.app
           (cd dist && ditto -c -k --sequesterRsrc --keepParent Payload ../MD3Music-iOS-sideloadly.ipa)
           python3 - <<'PY'
           from pathlib import Path
@@ -53,7 +69,7 @@ jobs:
               assert any(n.startswith("Payload/Runner.app/Runner") for n in names), "IPA missing app executable"
           print(f"Verified {ipa} ({ipa.stat().st_size} bytes)")
           PY
-          ditto -c -k --sequesterRsrc --keepParent build/ios/iphoneos/Runner.app MD3Music-iOS-unsigned.app.zip
+          ditto -c -k --sequesterRsrc --keepParent build/ios/derived/Build/Products/Release-iphoneos/Runner.app MD3Music-iOS-unsigned.app.zip
       - uses: actions/upload-artifact@v4
         with:
           name: MD3Music-iOS-for-Sideloadly
