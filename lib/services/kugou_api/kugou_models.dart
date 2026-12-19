@@ -844,7 +844,11 @@ class KugouSongDetail {
 }
 
 class KugouPlayUrl {
+  /// 当前优先使用的播放地址。优先 HTTPS，避免 iOS ATS/播放器拒绝明文地址。
   final String url;
+  /// 上游可能返回多个 CDN 地址；保留全部地址供播放器失败时回退。
+  /// 第一个元素始终与 [url] 相同，后续地址按 HTTPS 优先、去重后排列。
+  final List<String> urlCandidates;
   final int fileSize;
   final int bitRate;
   final String quality;
@@ -858,6 +862,7 @@ class KugouPlayUrl {
 
   const KugouPlayUrl({
     required this.url,
+    this.urlCandidates = const <String>[],
     this.fileSize = 0,
     this.bitRate = 0,
     required this.quality,
@@ -873,13 +878,8 @@ class KugouPlayUrl {
     final source = data is Map<String, dynamic>
         ? {...json, ...data}
         : json;
-    dynamic rawUrl = json['url'] ?? json['play_url'] ?? '';
-    String url;
-    if (rawUrl is List && rawUrl.isNotEmpty) {
-      url = rawUrl.first.toString();
-    } else {
-      url = rawUrl.toString();
-    }
+    final urls = _orderedPlaybackUrls(source);
+    final url = urls.isNotEmpty ? urls.first : '';
     // 检测是否为试听片段：fail_process 含 'buy' 说明该音质需要购买/VIP；
     // fileSize 小于 200KB 且歌曲正常时长 3-5 分钟，大概率是 30s 试听。
     final failProcess = json['fail_process'];
@@ -894,6 +894,7 @@ class KugouPlayUrl {
         (fileSize > 0 && fileSize < 200 * 1024);
     return KugouPlayUrl(
       url: url,
+      urlCandidates: urls,
       fileSize: fileSize,
       bitRate: _parseInt(
         json['bitRate'] ??
@@ -908,6 +909,50 @@ class KugouPlayUrl {
       volumePeakDb: _optDouble(source['volume_peak'] ?? source['volumePeak']),
       volumeGainDb: _optDouble(source['volume_gain'] ?? source['volumeGain']),
     ).. _rememberLoudness();
+  }
+
+  /// 从酷狗不同版本接口的字段中收集全部候选播放地址。
+  ///
+  /// Android 接口经常把明文 HTTP 地址放在第一位，即使同时返回 HTTPS
+  /// 备用地址。iOS 端不能盲目使用第一项：先选 HTTPS，再保留其余地址，
+  /// 由播放器在首个 CDN 失败时继续回退。
+  static List<String> _orderedPlaybackUrls(Map<String, dynamic> source) {
+    final urls = <String>[];
+
+    void add(dynamic value) {
+      if (value is Iterable) {
+        for (final item in value) {
+          add(item);
+        }
+        return;
+      }
+      if (value is! String) return;
+      final candidate = value.trim();
+      if (candidate.isEmpty ||
+          !(candidate.startsWith('http://') ||
+              candidate.startsWith('https://')) ||
+          urls.contains(candidate)) {
+        return;
+      }
+      urls.add(candidate);
+    }
+
+    // url_list/urlList 是 Rust 侧保留的备用 CDN 列表；单地址字段兼容旧接口。
+    add(source['url_list']);
+    add(source['urlList']);
+    add(source['backup_url']);
+    add(source['backupUrl']);
+    add(source['url']);
+    add(source['play_url']);
+    add(source['playUrl']);
+
+    final secure = urls.where((value) {
+      return Uri.tryParse(value)?.scheme.toLowerCase() == 'https';
+    });
+    final insecure = urls.where((value) {
+      return Uri.tryParse(value)?.scheme.toLowerCase() != 'https';
+    });
+    return <String>[...secure, ...insecure];
   }
 
   /// 记录本次解析的响度到全局缓存（并持久化，跨会话供历史回放），播放链路回退使用。

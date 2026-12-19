@@ -727,4 +727,39 @@ void main() {
       expect(KugouAudioKtvTotal.fromJson({'data': null}).totalOpusNum, isNull);
     });
   });
+  group('KugouPlayUrl 多 CDN 候选地址', () {
+    test('优先 HTTPS、去重并保留备用地址', () {
+      final result = KugouPlayUrl.fromJson({
+        'url': 'http://slow.example/song.mp3',
+        'url_list': [
+          'http://slow.example/song.mp3',
+          'https://fast.example/song.mp3',
+          'https://fast.example/song.mp3',
+          'https://backup.example/song.mp3',
+        ],
+        'quality': '128',
+      });
+
+      expect(result.url, 'https://fast.example/song.mp3');
+      expect(result.urlCandidates, [
+        'https://fast.example/song.mp3',
+        'https://backup.example/song.mp3',
+        'http://slow.example/song.mp3',
+      ]);
+    });
+
+    test('支持 url 字段本身为数组', () {
+      final result = KugouPlayUrl.fromJson({
+        'url': ['http://slow.example/song.mp3', 'https://fast.example/song.mp3'],
+        'quality': '128',
+      });
+
+      expect(result.url, 'https://fast.example/song.mp3');
+      expect(result.urlCandidates, [
+        'https://fast.example/song.mp3',
+        'http://slow.example/song.mp3',
+      ]);
+    });
+  });
+
 }

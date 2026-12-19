@@ -22,6 +22,9 @@ background_modes.add("audio")
 data["UIBackgroundModes"] = sorted(background_modes)
 ats = data.setdefault("NSAppTransportSecurity", {})
 ats["NSAllowsLocalNetworking"] = True
+# iOS AVPlayer media only: allow HTTP stream URLs returned by legacy CDN nodes.
+# This does not enable arbitrary cleartext requests for the app's API traffic.
+ats["NSAllowsArbitraryLoadsInMedia"] = True
 with plist_path.open("wb") as stream:
     plistlib.dump(data, stream, sort_keys=False)
 print(f"Updated iOS privacy/background settings: {plist_path}")

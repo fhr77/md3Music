@@ -1247,6 +1247,7 @@ class KugouApiClient {
           final trial = KugouPlayUrl.fromJson(freeData);
           return KugouPlayUrl(
             url: trial.url,
+            urlCandidates: trial.urlCandidates,
             fileSize: trial.fileSize,
             bitRate: trial.bitRate,
             quality: trial.quality,
@@ -1433,6 +1434,7 @@ class KugouApiClient {
           if (result.quality == q) {
             return KugouPlayUrl(
               url: result.url,
+              urlCandidates: result.urlCandidates,
               fileSize: result.fileSize,
               bitRate: result.bitRate,
               quality: q,
@@ -1451,6 +1453,7 @@ class KugouApiClient {
       if (best != null) {
         return KugouPlayUrl(
           url: best.url,
+          urlCandidates: best.urlCandidates,
           fileSize: best.fileSize,
           bitRate: best.bitRate,
           quality: best.quality,

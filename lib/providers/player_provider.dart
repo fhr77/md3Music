@@ -240,6 +240,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     required int? request,
     required Song? song,
     String entry = 'player_provider',
+    bool recoverFailure = true,
   }) async {
     // 新音源装载/缓冲期间，播放页封面只保留 400 档；ready 后再允许高清升级。
     artworkHighResolutionAllowed.value = false;
@@ -328,15 +329,21 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           ? _currentSong?.id == song?.id
           : _isPlaybackRequestCurrent(request);
       if (ownsCurrentSong && !_isDisposed) {
-        // 装载失败：先尝试曲库 MV 音轨兜底（成功即已接管播放，不置失败态）
-        if (await _tryMvAudioFallback(song, request: request)) return true;
+        // 普通单源装载在此执行 MV/错误恢复；多 CDN 尝试由外层统一收口，
+        // 否则某个坏地址会先把整次播放置失败，阻止继续试备用地址。
+        if (recoverFailure &&
+            await _tryMvAudioFallback(song, request: request)) {
+          return true;
+        }
         _completionReadyRequest = null;
         _isPlaying = false;
         _isResolvingUrl = false;
         _playbackNotReady = error is AudioSourceLoadDeadlineExceeded;
         // 网络类失败交自愈会话（自动重试 / 耗尽后 toast）；
         // 本地文件缺失等确定性问题维持常驻错误条。
-        _failResolution(song, '播放失败，请重试');
+        if (recoverFailure) {
+          _failResolution(song, '播放失败，请重试');
+        }
         notifyListeners();
         try {
           _updateNotification();
@@ -5369,6 +5376,125 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     return pending;
   }
 
+  /// 依次尝试酷狗返回的多个 CDN 地址。
+  ///
+  /// 先只 prepare 音源，确认某个地址能被播放器装载后再发出 play，
+  /// 避免第一个失效 CDN 的异步 play 错误把回退链提前截断。
+  Future<bool> _setUrlAndPlayWithCandidates(
+    Iterable<String> urls, {
+    Duration? seekTo,
+    bool playAfter = true,
+    required int playbackRequest,
+  }) async {
+    final candidates = <String>[];
+    for (final raw in urls) {
+      final value = raw.trim();
+      if (value.isNotEmpty && !candidates.contains(value)) {
+        candidates.add(value);
+      }
+    }
+    if (candidates.isEmpty) return false;
+
+    for (var index = 0; index < candidates.length; index++) {
+      if (!_isPlaybackRequestCurrent(playbackRequest)) return false;
+      final loaded = await _setUrlAndPlay(
+        candidates[index],
+        seekTo: seekTo,
+        // 先装载，成功后由下面统一发 play，保证 CDN 回退有机会执行。
+        playAfter: false,
+        playbackRequest: playbackRequest,
+        reportFailure: false,
+      );
+      if (!loaded) {
+        if (index + 1 < candidates.length) {
+          _logPlaybackEvent(
+            'cdn.fallback.retry',
+            request: playbackRequest,
+            song: _currentSong,
+            outcome: 'candidate_${index + 1}_failed',
+          );
+        }
+        continue;
+      }
+
+      // 记录最终可播放的 CDN，后续恢复/重播不要再次回到已经失败的地址。
+      if (_currentSong?.isOnline == true &&
+          _currentSong?.url != candidates[index]) {
+        final selectedSong = _currentSong!.copyWith(url: candidates[index]);
+        _currentSong = selectedSong;
+        _playlist[_currentIndex] = selectedSong;
+      }
+
+      if (index > 0) {
+        _logPlaybackEvent(
+          'cdn.fallback.selected',
+          request: playbackRequest,
+          song: _currentSong,
+          outcome: 'candidate_${index + 1}',
+        );
+      }
+      if (playAfter) {
+        if (!_isPlaybackRequestCurrent(playbackRequest)) return false;
+        _logPlaybackEvent(
+          'play.command.sent',
+          request: playbackRequest,
+          song: _currentSong,
+          outcome: 'play',
+        );
+        try {
+          await _audioService!.playCommand(
+            onError: (error, stackTrace) {
+              if (!_isPlaybackRequestCurrent(playbackRequest)) return;
+              _logPlaybackEvent(
+                'play.command.error',
+                request: playbackRequest,
+                song: _currentSong,
+                outcome: 'failed',
+                error: error,
+                retryable: false,
+              );
+              _failResolution(_currentSong, _resolveErrorText(_currentSong));
+              _isPlaying = false;
+              notifyListeners();
+            },
+          );
+        } catch (error, stackTrace) {
+          _logPlaybackEvent(
+            'play.command.failure',
+            request: playbackRequest,
+            song: _currentSong,
+            outcome: 'exception',
+            error: error,
+            retryable: false,
+          );
+          if (_isPlaybackRequestCurrent(playbackRequest)) {
+            _failResolution(_currentSong, '播放失败，请重试');
+            _isPlaying = false;
+            notifyListeners();
+          }
+          return false;
+        }
+      }
+      return true;
+    }
+    if (!_isPlaybackRequestCurrent(playbackRequest)) return false;
+    final failedSong = _currentSong;
+    // 在线地址失败或过期后清除缓存链接，让下一次自动重试重新请求酷狗，
+    // 不要把同一条失效 URL 无限装载。
+    if (failedSong?.isOnline == true) {
+      final invalidated = failedSong!.copyWith(clearUrl: true);
+      _currentSong = invalidated;
+      _playlist[_currentIndex] = invalidated;
+      _prefetchedUrlQuality.remove(failedSong.id);
+    }
+    if (await _tryMvAudioFallback(failedSong, request: playbackRequest)) {
+      return true;
+    }
+    _failResolution(failedSong, '播放失败，请检查网络');
+    notifyListeners();
+    return false;
+  }
+
   /// 设置音频源并等待就绪后播放。
   ///
   /// 不直接使用 [playerStateStream.firstWhere] 等待 ready 状态,因为
@@ -5381,6 +5507,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     Duration? seekTo,
     bool playAfter = true,
     int? playbackRequest,
+    bool reportFailure = true,
   }) async {
     final request = playbackRequest ?? _issuePlaybackRequest();
     final song = _currentSong;
@@ -5467,6 +5594,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         ),
         request: request,
         song: song,
+        recoverFailure: reportFailure,
       );
       if (!loaded) {
         await _reassertUserPauseAfterCanceledLoad(request);
@@ -5516,7 +5644,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
               unawaited(_tryMvAudioFallback(song, request: request));
               return;
             }
-            _failResolution(song, _resolveErrorText(song));
+            if (reportFailure) {
+              _failResolution(song, _resolveErrorText(song));
+            }
             _isPlaying = false;
             notifyListeners();
           },
@@ -5549,7 +5679,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         _isResolvingUrl = false;
         _playbackNotReady = false;
         // 网络类失败由自愈会话接管（自动重试 / toast），不投放红色错误条。
-        _failResolution(song, '播放失败，请重试');
+        if (reportFailure) {
+          _failResolution(song, '播放失败，请重试');
+        }
         notifyListeners();
         try {
           _updateNotification();
@@ -6105,6 +6237,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (_currentSong == null) return false;
     if (!_isPlaybackRequestCurrent(request)) return false;
     final requestedSongId = _currentSong!.id;
+    var playbackUrlCandidates = <String>[];
 
     if (_currentSong!.isOnline) {
       // 可选扩展：播放前解析本地已持久化的音频（默认关闭）
@@ -6205,6 +6338,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
             _actualPlayingQuality = result.quality;
             _prefetchedUrlQuality[_currentSong!.id] = result.quality;
             _warnQualityDowngrade(_audioQuality.value, result.quality);
+            playbackUrlCandidates = result.urlCandidates.isEmpty
+                ? <String>[result.url]
+                : List<String>.from(result.urlCandidates);
             final resolvedSong = _currentSong!.copyWith(url: result.url);
             _currentSong = resolvedSong;
             _playlist[_currentIndex] = resolvedSong;
@@ -6287,8 +6423,10 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           _playlist[_currentIndex] = _currentSong!;
           notifyListeners();
         }
-        final loaded = await _setUrlAndPlay(
-          playbackUrl,
+        final loaded = await _setUrlAndPlayWithCandidates(
+          playbackUrlCandidates.isEmpty
+              ? <String>[playbackUrl]
+              : playbackUrlCandidates,
           seekTo: seekTo,
           playAfter: play,
           playbackRequest: request,
@@ -6319,7 +6457,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// 而失败（MissingPluginException），导致后续所有 API 请求因连接被拒绝而失败。
   /// 此方法在播放流程中做二次兜底：探测端口，若不通则重新尝试启动。
   Future<void> _ensureApiServerReady() async {
-    if (kIsWeb || !Platform.isAndroid) return;
+    // iOS 也使用静态链接的 Rust 本地服务。旧代码只在 Android 做健康检查，
+    // iOS 服务一旦被系统挂起/线程退出，后续所有播放请求会一直打到旧端口。
+    if (kIsWeb) return;
     final port = KugouApiServer.currentPort;
     if (port <= 0) {
       await KugouApiServer.start();

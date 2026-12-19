@@ -34,6 +34,8 @@ jobs:
         run: bash scripts/prepare_ios_project.sh
       - name: Resolve Flutter dependencies
         run: flutter pub get
+      - name: Test playback URL parsing and HTTPS preference
+        run: flutter test test/services/kugou_api/kugou_models_test.dart
       - name: Generate Flutter iOS build configuration
         run: flutter build ios --release --no-codesign --config-only
       - name: Install iOS CocoaPods

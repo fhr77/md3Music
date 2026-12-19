@@ -115,7 +115,7 @@ pub fn handle(q: &Value, ctx: &Ctx) -> Result<ModuleResponse, ModuleResponse> {
     }
 
     let opts = RequestOptions::new("/v6/priv_url")
-        .base_url("http://tracker.kugou.com")
+        .base_url("https://tracker.kugou.com")
         .post("/v6/priv_url")
         .json_body(data_map)
         .encrypt_type("android")
